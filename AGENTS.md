@@ -13,7 +13,7 @@ BTSwitch moves pre-paired Bluetooth peripherals between macOS and Linux computer
 
 ## Constraints
 
-- Keep the core Python 3.10+ standard-library only. `zeroconf` and `ifaddr` are optional discovery dependencies in `requirements.txt`; do not add a framework or a background dependency for features that do not need it.
+- Keep the core Python 3.9+ standard-library only. `zeroconf` and `ifaddr` are optional discovery dependencies in `requirements.txt`; do not add a framework or a background dependency for features that do not need it.
 - This runs on each computer beside the OS Bluetooth stack, not in a homelab container. Do not add Docker Compose, Traefik, a web UI, or a central server without a concrete requirement.
 - Live configuration and identities belong in `${XDG_CONFIG_HOME:-~/.config}/btswitch/`, outside the checkout. Never commit configs, keys, certificates, `.venv`, or generated data.
 - Preserve fail-closed behavior: exact certificate pins, mutual TLS, per-device allowlists, private/loopback addresses only, no arbitrary remote commands, and no release before destination readiness or success before live verification. Revocation and allowlist changes must take effect without restarting the agent.

@@ -1,4 +1,5 @@
 """Per-user service definitions and opt-in, unauthenticated LAN discovery."""
+from __future__ import annotations
 
 from collections.abc import Mapping
 from contextlib import contextmanager

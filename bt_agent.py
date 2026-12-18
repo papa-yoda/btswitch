@@ -1,4 +1,6 @@
 """Private IPv4, certificate-pinned transport for a user's BTSwitch agent."""
+from __future__ import annotations
+
 from contextlib import contextmanager, nullcontext
 import fcntl
 import ipaddress

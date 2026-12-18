@@ -1,4 +1,5 @@
 """Local BTSwitch identity and peer enrollment; discovery is not authentication."""
+from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
@@ -187,7 +188,10 @@ def _read_config(path):
     with os.fdopen(fd, encoding="utf-8") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise ValueError("config must be a regular file")
-        cfg = json.load(stream, object_pairs_hook=_unique_fields)
+        try:
+            cfg = json.load(stream, object_pairs_hook=_unique_fields)
+        except (ValueError, RecursionError):
+            raise ValueError("config is not valid UTF-8 JSON") from None
     if not isinstance(cfg, dict) or set(cfg) != {"local_host", "listen", "port", "discovery", "devices", "peers"}:
         raise ValueError("expected a BTSwitch agent config; setup does not migrate older configs")
     if not _valid_name(cfg["local_host"]) or type(cfg["discovery"]) is not bool:

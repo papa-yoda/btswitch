@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Move a registered Bluetooth peripheral between trusted hosts."""
+from __future__ import annotations
+
 import argparse
 from dataclasses import dataclass
 import fcntl
