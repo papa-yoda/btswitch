@@ -43,7 +43,7 @@ class BTSwitchTest(unittest.TestCase):
         (self.root / "state.json").write_text(json.dumps(self.state))
         script = self.root / "btswitch"
         shutil.copy2(ROOT / "btswitch", script)
-        command = [str(script), *args]
+        command = [str(script), "--config", str(config), *args]
         env = {**os.environ, "PATH": str(self.bin), "BTSWITCH_FIXTURE": str(self.root)}
         return subprocess.run(command, env=env, cwd=self.root, capture_output=True,
                               text=True, timeout=30, check=False)
@@ -267,3 +267,19 @@ class BTSwitchTest(unittest.TestCase):
         connect = calls.index(["local", "desktop", "bluetoothctl", "connect"])
         self.assertIn(["ssh", "macbook", "blueutil", "--is-connected"], calls[release + 1:connect])
         self.assertIn(["local", "desktop", "bluetoothctl", "info"], calls[connect + 1:])
+
+    @unittest.skipUnless(shutil.which("openssl"), "setup identity requires openssl")
+    def test_default_config_and_identity_live_in_private_user_config_directory(self):
+        xdg = self.root / "xdg"
+        env = {**os.environ, "XDG_CONFIG_HOME": str(xdg), "PYTHONDONTWRITEBYTECODE": "1"}
+        result = subprocess.run(
+            [str(ROOT / "btswitch"), "setup", "desktop", "--listen", "127.0.0.1",
+             "--device", f"trackpad={MAC}"],
+            env=env, capture_output=True, text=True, timeout=30, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        config = xdg / "btswitch" / "config.json"
+        self.assertTrue(config.is_file())
+        self.assertEqual(config.parent.stat().st_mode & 0o777, 0o700)
+        for path in (config, config.with_name("config.json.cert.pem"), config.with_name("config.json.key.pem")):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)

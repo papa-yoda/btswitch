@@ -4,6 +4,7 @@ import argparse
 from dataclasses import dataclass
 import fcntl
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -354,10 +355,17 @@ def recover(source, device, address):
     return f"{device} restored on {source.name}"
 
 
+def default_config_path():
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    if not base.is_absolute():
+        base = Path.home() / ".config"
+    return base / "btswitch" / "config.json"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=Path(__file__).resolve().with_name("btswitch.json"),
-                        help="config file (default: btswitch.json next to the script)")
+    parser.add_argument("--config", type=Path, default=default_config_path(),
+                        help="config file (default: $XDG_CONFIG_HOME/btswitch/config.json)")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status", help="show live connections across registered hosts")
     commands.add_parser("pull", help="bring a registered device here").add_argument("device")

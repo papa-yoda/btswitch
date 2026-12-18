@@ -25,7 +25,7 @@ python3 -m venv .venv
 python3 -m pip install -r requirements.txt
 ```
 
-Run these commands from the checkout. Configuration and keys are created next to `btswitch` and excluded from Git. To keep them elsewhere, pass `--config /absolute/private/path/agent.json` as the **first** option to every command below, including `service install`. Setup does not overwrite an existing configuration or identity.
+Run these commands from the checkout. Configuration and keys live in `${XDG_CONFIG_HOME:-~/.config}/btswitch/` by default, outside the source tree, with private permissions. To use another location, pass `--config /absolute/private/path/config.json` as the **first** option to every command below, including `service install`. Setup does not overwrite an existing configuration or identity.
 
 ## Set up each computer
 
@@ -104,6 +104,15 @@ Start one handoff at a time. A destination must be reachable and ready before BT
 - **Add a device:** `./btswitch register mouse AA:BB:CC:DD:EE:01`. Register it on each computer that will use it, then grant access with `--allow mouse` when pairing. Repeat `--allow` for multiple devices. Existing peers must be revoked and re-paired to change their permissions.
 - **Remove a computer:** `./btswitch revoke macbook` removes local trust. Revoke on both sides to make them forget each other. If a computer or its key is lost, revoke its identity on every remaining computer.
 - **Protect keys:** never share or sync `<config>.key.pem`, the configuration, or its directory. A paired computer can disconnect or connect any device you allowed it to control. Start with a trackpad, not your only keyboard.
+
+## Development
+
+```sh
+./scripts/test   # complete test suite with fake radios and local test agents
+./scripts/lint   # Python syntax, example JSON, and whitespace checks
+```
+
+See [AGENTS.md](AGENTS.md) for project constraints and [TECHNICAL.md](TECHNICAL.md) for design and protocol details.
 
 ## More information
 

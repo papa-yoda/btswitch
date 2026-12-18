@@ -37,7 +37,7 @@ An agent config is JSON:
 
 `listen` and peer `ip` values must be loopback or RFC 1918 IPv4 addresses. `port` is 1–65535. A peer's `allow` list contains only locally registered device names. Unknown or duplicate fields are rejected.
 
-`setup` creates one self-signed P-256 certificate and private key with OpenSSL, plus the JSON config. Files are created with `0600` permissions beside the config: `<config>.cert.pem`, `<config>.key.pem`, and the config itself. The private key is unencrypted at rest. Setup refuses to overwrite existing files; use a new config path rather than copying or sharing identities.
+`setup` creates one self-signed P-256 certificate and private key with OpenSSL, plus the JSON config. By default they are stored in `${XDG_CONFIG_HOME:-~/.config}/btswitch/`: the directory is created with `0700` permissions, and the config, `<config>.cert.pem`, and `<config>.key.pem` have `0600` permissions. The private key is unencrypted at rest. Setup refuses to overwrite existing files; use a new config path rather than copying or sharing identities. Keep production configuration and identities outside the checkout.
 
 Legacy SSH configs have `local_host`, `hosts` (`platform`, `ssh` alias), and `devices`. An agent config is distinguished by the `listen` key.
 
@@ -95,14 +95,14 @@ One request is one newline-terminated UTF-8 JSON object, at most 1024 bytes, sen
 
 SSH mode needs no agent or Python packages. Linux uses `bluetoothctl`; macOS uses `blueutil` with JSON `--info`. Tools must be on PATH for the SSH account and usable without `sudo`, pairing, or permission prompts. macOS Bluetooth privacy permissions and non-interactive PATH are common failure points.
 
-Create `btswitch.json` from `btswitch.example.json` beside the script (or pass `--config PATH` before the command). Set `local_host` to that computer, each host's `platform`, existing non-interactive OpenSSH aliases, and Bluetooth addresses. Only explicitly registered hosts are queried. BTSwitch does not enroll SSH keys, alter SSH configuration, or bypass host-key checking; use already-verified host keys and trusted aliases. SSH authentication and firewall config remain your responsibility. No remote script is installed: peer commands are limited to native Bluetooth tools.
+Create the config in `${XDG_CONFIG_HOME:-~/.config}/btswitch/config.json` from `btswitch.example.json` (or pass `--config PATH` before the command). Set `local_host` to that computer, each host's `platform`, existing non-interactive OpenSSH aliases, and Bluetooth addresses. Only explicitly registered hosts are queried. BTSwitch does not enroll SSH keys, alter SSH configuration, or bypass host-key checking; use already-verified host keys and trusted aliases. SSH authentication and firewall config remain your responsibility. No remote script is installed: peer commands are limited to native Bluetooth tools.
 
 Budget an SSH connection timeout of 3 seconds and 8 seconds per subprocess. Use the same one-initiator rule and handoff semantics above; SSH and timeouts cannot prove a remote operation was cancelled.
 
 ## Tests
 
 ```sh
-python3 -B -m unittest discover -s tests -v
+./scripts/test
 ```
 
-The 73 tests use temporary directories, fake `bluetoothctl`, `blueutil`, and `ssh` tools, and an integration test with two real local mutual-TLS agents. Coverage includes setup, reciprocal pairing, status, push, pull, revocation, allowlists, untrusted and unpinned certificates, malformed messages, discovery validation, individual service definitions, and recovery paths. No physical Bluetooth, LAN mDNS, SSH, or actual launchd/systemd installation was exercised; real hardware and macOS behavior remain unverified.
+The suite uses temporary directories, fake `bluetoothctl`, `blueutil`, and `ssh` tools, and an integration test with two real local mutual-TLS agents. Coverage includes setup, reciprocal pairing, status, push, pull, revocation, allowlists, untrusted and unpinned certificates, malformed messages, discovery validation, individual service definitions, and recovery paths. No physical Bluetooth, LAN mDNS, SSH, or actual launchd/systemd installation was exercised; real hardware and macOS behavior remain unverified.

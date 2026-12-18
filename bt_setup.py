@@ -148,6 +148,7 @@ def _setup(args, path):
     cfg = {"local_host": args.name, "listen": listen, "port": _port(args.port),
            "discovery": args.discovery, "devices": devices, "peers": {}}
     cert_path, key_path = cert_paths(path)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with _config_lock(path):
         for file in (path, cert_path, key_path):
             if os.path.lexists(file):
