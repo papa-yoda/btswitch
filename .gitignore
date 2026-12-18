@@ -1,0 +1,10 @@
+# Local BTSwitch registrations and identity material
+/btswitch.json
+/btswitch.json.*
+*.pem
+*.key
+*.crt
+*.p12
+.venv/
+__pycache__/
+*.py[cod]

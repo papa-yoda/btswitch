@@ -1,0 +1,403 @@
+#!/usr/bin/env python3
+"""Move a registered Bluetooth peripheral between trusted hosts."""
+import argparse
+from dataclasses import dataclass
+import fcntl
+import json
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import time
+
+
+NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
+ADDRESS = re.compile(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}")
+ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+SSH = (
+    "ssh", "-n", "-T", "-a", "-x",
+    "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+    "-o", "ConnectTimeout=3", "-o", "ConnectionAttempts=1",
+    "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no",
+    "-o", "ControlPath=none", "-o", "RemoteCommand=none",
+)
+
+
+class Error(Exception):
+    pass
+
+
+class Unconfirmed(Error):
+    """A command could still be running or have taken effect."""
+
+
+@dataclass(frozen=True)
+class Host:
+    name: str
+    platform: str
+    ssh: str | None  # None only for the local host.
+
+    def run(self, action, *args):
+        tool = "bluetoothctl" if self.platform == "linux" else "blueutil"
+        cmd = (tool, action, *args)
+        if self.ssh is not None:
+            cmd = (*SSH, self.ssh, shlex.join(cmd))
+        label = f"{self.name}: {tool} {action}"
+        try:
+            result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
+                                    encoding="utf-8", errors="replace", timeout=8, check=False)
+        except subprocess.TimeoutExpired:
+            raise Unconfirmed(f"{label} timed out") from None
+        except OSError:
+            raise Error(f"{label} could not start {cmd[0]}") from None
+        if self.ssh is not None and result.returncode == 255:
+            raise Unconfirmed(f"{label}: SSH failed (check reachability, authentication and host key)")
+        pending = (action in {"connect", "disconnect", "--connect", "--disconnect"}
+                   and re.search(r"InProgress|timed out|timeout", result.stdout + result.stderr, re.I))
+        if result.returncode in {75, 124} or not 0 <= result.returncode < 128 or pending:
+            raise Unconfirmed(f"{label}: command interrupted, still in progress or timed out")
+        if result.returncode in {126, 127}:
+            raise Error(f"{label}: executable missing or not runnable")
+        if result.returncode:
+            raise Error(f"{label} exited with code {result.returncode}")
+        return ANSI.sub("", result.stdout).strip()
+
+    def info(self, address):
+        output = self.run("info", address)
+        if not re.search(rf"^Device {re.escape(address)}(?:\s|$)", output, re.M | re.I):
+            raise Error(f"{self.name}: bluetoothctl did not report the registered device")
+        return output
+
+    def ready(self, address):
+        if self.platform == "linux":
+            powered = re.findall(r"^[ \t]+Powered: (yes|no)[ \t]*$", self.run("show"), re.M) == ["yes"]
+        else:
+            powered = self.run("--power") == "1"
+        if not powered:
+            raise Error(f"{self.name}: not ready — Bluetooth power is off or could not be confirmed")
+        if self.platform == "linux":
+            paired = re.findall(r"^[ \t]+Paired: (yes|no)[ \t]*$", self.info(address), re.M) == ["yes"]
+        else:
+            try:
+                entry = json.loads(self.run("--format", "json", "--info", address))
+                paired = (isinstance(entry, dict) and entry.get("paired") is True
+                          and isinstance(entry.get("address"), str)
+                          and entry["address"].replace("-", ":").upper() == address)
+            except ValueError:
+                paired = False
+        if not paired:
+            raise Error(f"{self.name}: not ready — pairing could not be confirmed")
+
+    def change(self, verb, address):
+        self.run(verb if self.platform == "linux" else f"--{verb}", address)
+
+    def connected(self, address):
+        if self.platform == "linux":
+            values = re.findall(r"^[ \t]+Connected: (yes|no)[ \t]*$", self.info(address), re.M)
+            if len(values) == 1:
+                return values[0] == "yes"
+        else:
+            value = self.run("--is-connected", address)
+            if value in {"0", "1"}:
+                return value == "1"
+        raise Error(f"{self.name}: could not read live connection state")
+
+
+def matches(pattern, value):
+    return isinstance(value, str) and pattern.fullmatch(value)
+
+
+def unique_keys(pairs):
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise Error(f"duplicate config key {key!r}")
+        fields[key] = value
+    return fields
+
+
+def read_config(stream):
+    try:
+        return json.load(stream, object_pairs_hook=unique_keys)
+    except (ValueError, RecursionError):
+        raise Error("config is not valid UTF-8 JSON") from None
+
+
+def legacy_hosts(cfg):
+    if not isinstance(cfg, dict) or set(cfg) != {"local_host", "hosts", "devices"}:
+        raise Error("config requires local_host, hosts and devices")
+    local, hosts, devices = cfg["local_host"], cfg["hosts"], cfg["devices"]
+    if not isinstance(hosts, dict) or not matches(NAME, local) or local not in hosts:
+        raise Error("local_host must name a registered host")
+    result = {}
+    aliases = set()
+    for name, host in hosts.items():
+        if (not matches(NAME, name) or not isinstance(host, dict) or
+                set(host) - {"platform", "ssh"} or host.get("platform") not in ("linux", "macos")):
+            raise Error("invalid host name, platform (linux/macos), or host fields")
+        alias = host.get("ssh")
+        if (name != local or "ssh" in host) and not matches(NAME, alias):
+            raise Error(f"{name}: expected a safe SSH alias")
+        if alias is not None:
+            if alias in aliases:
+                raise Error("duplicate SSH alias")
+            aliases.add(alias)
+        result[name] = Host(name, host["platform"], None if name == local else alias)
+    if not isinstance(devices, dict) or not devices or any(
+            not matches(NAME, name) or not matches(ADDRESS, address)
+            for name, address in devices.items()):
+        raise Error("devices must map registered names to colon-separated Bluetooth addresses")
+    devices = {name: address.upper() for name, address in devices.items()}
+    if len(set(devices.values())) != len(devices):
+        raise Error("duplicate Bluetooth address")
+    return result, result[local], devices
+
+
+class AgentHost:
+    def __init__(self, name, path, paths, devices):
+        self.name = name
+        self.path = path
+        self.paths = paths
+        self.names = {address: device for device, address in devices.items()}
+
+    def request(self, op, address):
+        import bt_agent
+        try:
+            return bt_agent.request(self.path, self.paths, self.name, self.names[address], address, op)
+        except bt_agent.Unconfirmed as exc:
+            raise Unconfirmed(f"{self.name}: {exc}") from None
+        except bt_agent.Error as exc:
+            raise Error(f"{self.name}: {exc}") from None
+
+    def command(self, op, address):
+        response = self.request(op, address)
+        if response == {"result": "ok"}:
+            return
+        if response not in ({"result": "denied"}, {"result": "failed"}, {"result": "busy"}):
+            raise Unconfirmed(f"{self.name}: agent did not confirm {op}")
+        raise Error(f"{self.name}: agent {op} {response['result']}")
+
+    def ready(self, address):
+        self.command("ready", address)
+
+    def change(self, verb, address):
+        self.command(verb, address)
+
+    def connected(self, address):
+        result = self.request("status", address)
+        if set(result) == {"connected"} and type(result["connected"]) is bool:
+            return result["connected"]
+        raise Error(f"{self.name}: agent denied or could not read live connection state")
+
+
+def local_agent_host(cfg):
+    if sys.platform.startswith("linux"):
+        platform = "linux"
+    elif sys.platform == "darwin":
+        platform = "macos"
+    else:
+        raise Error("the Bluetooth agent supports Linux and macOS only")
+    return Host(cfg["local_host"], platform, None)
+
+
+def agent_operation(cfg, op, device):
+    host = local_agent_host(cfg)
+    address = cfg["devices"][device].upper()
+    try:
+        if op == "status":
+            return {"connected": host.connected(address)}
+        if op in ("ready", "connect"):
+            host.ready(address)
+        if op in ("connect", "disconnect"):
+            host.change(op, address)
+        return {"result": "ok"}
+    except Error as exc:
+        print(f"agent: {device}: {exc}", file=sys.stderr, flush=True)
+        return {"result": "unconfirmed" if isinstance(exc, Unconfirmed) else "failed"}
+
+
+def agent_hosts(cfg, args, setup):
+    import bt_agent
+    if setup is None:
+        raise Error("agent mode requires bt_setup.py next to btswitch")
+    try:
+        cfg = bt_agent.validate_config(cfg)
+        paths = setup.cert_paths(args.config)
+        local = local_agent_host(cfg)
+        if args.command == "agent":
+            bt_agent.serve(args.config, paths, cfg, agent_operation)
+            return None
+        devices = {name: address.upper() for name, address in cfg["devices"].items()}
+        hosts = {local.name: local, **{name: AgentHost(name, args.config, paths, devices) for name in cfg["peers"]}}
+        return hosts, local, devices
+    except bt_agent.Error as exc:
+        raise Error(str(exc)) from None
+
+
+def run_transfer(args, hosts, local, devices):
+    if args.device not in devices:
+        raise Error(f"unknown device {args.device!r}; use a registered device name")
+    address = devices[args.device]
+    if args.command == "pull":
+        return transfer(hosts, local, args.device, address)
+    if args.host not in hosts:
+        raise Error(f"unknown host {args.host!r}; use a registered host name")
+    if hosts[args.host] == local:
+        raise Error("push destination must be a peer; use pull for the local host")
+    return transfer(hosts, hosts[args.host], args.device, address, push_source=local)
+
+
+def run_agent_command(args, cfg, setup):
+    import bt_agent
+    result = agent_hosts(cfg, args, setup)
+    if result is None:
+        return 0
+    hosts, local, devices = result
+    if args.command == "status":
+        return status(hosts, local, devices)
+    try:
+        with bt_agent.handoff_guard(args.config):
+            return run_transfer(args, hosts, local, devices)
+    except bt_agent.Error as exc:
+        raise Error(str(exc)) from None
+
+
+def status(hosts, local, devices):
+    unknown = False
+    for device, address in devices.items():
+        for host in hosts.values():
+            label = host.name + (" (local)" if host == local else "")
+            try:
+                state = "connected" if host.connected(address) else "disconnected"
+            except Error as exc:
+                unknown = True
+                state = f"unknown — {exc}"
+            print(f"{device} {label}: {state}")
+    return int(unknown)
+
+
+def transfer(hosts, destination, device, address, push_source=None):
+    try:
+        if destination.connected(address):
+            print(f"{device} already connected on {destination.name}")
+            return 0
+        destination.ready(address)
+        if push_source is None:
+            holders = [host for host in hosts.values()
+                       if host != destination and host.connected(address)]
+            if len(holders) > 1:
+                raise Error(f"{device}: multiple hosts report a connection")
+            source = next(iter(holders), None)
+        else:
+            source = push_source
+            if not source.connected(address):
+                raise Error(f"{device} is not connected on {source.name}; run pull on {destination.name}")
+    except Error as exc:
+        raise Error(f"{exc}; no handoff attempted") from None
+    return handoff(source, destination, device, address)
+
+
+def waits_for(host, address, connected):
+    for attempt in range(3):
+        if attempt:
+            time.sleep(0.3)
+        if host.connected(address) == connected:
+            return True
+    return False
+
+
+def handoff(source, destination, device, address):
+    if source is not None:
+        try:
+            source.change("disconnect", address)
+            released = waits_for(source, address, connected=False)
+        except Error as exc:
+            raise Error(f"release not confirmed ({exc}); destination not contacted to connect; run status") from None
+        if not released:
+            raise Error(f"{source.name}: release failed; {device} is still connected there")
+    try:
+        connected, rejection = connect_verified(destination, address)
+    except Error as exc:
+        raise Error(f"{device}: destination result unconfirmed ({exc}); no recovery attempted; run status") from None
+    if not connected:
+        reason = f"{device} still disconnected on {destination.name}"
+        if rejection is not None:
+            reason += f" ({rejection})"
+        if source is not None:
+            reason += f"; {recover(source, device, address)}"
+        raise Error(reason)
+    print(f"{device} connected on {destination.name}")
+    return 0
+
+
+def connect_verified(host, address):
+    rejection = None
+    try:
+        host.change("connect", address)
+    except Unconfirmed:
+        raise  # A late connect could contend with recovery on the source.
+    except Error as exc:
+        rejection = exc
+    return waits_for(host, address, connected=True), rejection
+
+
+def recover(source, device, address):
+    try:
+        if not source.connected(address):
+            connected, rejection = connect_verified(source, address)
+            if not connected:
+                detail = f" ({rejection})" if rejection is not None else ""
+                return f"recovery failed; {device} is disconnected on {source.name}{detail}"
+    except Error as exc:
+        return f"recovery not confirmed on {source.name} ({exc}); run status"
+    return f"{device} restored on {source.name}"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=Path(__file__).resolve().with_name("btswitch.json"),
+                        help="config file (default: btswitch.json next to the script)")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status", help="show live connections across registered hosts")
+    commands.add_parser("pull", help="bring a registered device here").add_argument("device")
+    push_cmd = commands.add_parser("push", help="send a locally connected device to a registered host")
+    push_cmd.add_argument("device")
+    push_cmd.add_argument("host")
+    commands.add_parser("agent", help="serve trusted peers in the foreground")
+    try:
+        import bt_setup as setup
+    except ModuleNotFoundError as exc:
+        if exc.name != "bt_setup":
+            raise
+        setup = None  # legacy standalone copies need no setup module
+    setup_commands = set(setup.add_commands(commands)) if setup is not None else set()
+    args = parser.parse_args()
+    try:
+        if setup is not None and args.command in setup_commands:
+            return setup.run(args, args.config)
+        with args.config.open(encoding="utf-8") as stream:
+            cfg = read_config(stream)
+            if not (isinstance(cfg, dict) and "listen" in cfg):
+                if args.command == "agent":
+                    raise Error("agent requires an agent config with listen")
+                hosts, local, devices = legacy_hosts(cfg)
+                if args.command == "status":
+                    return status(hosts, local, devices)
+                if args.device not in devices:
+                    raise Error(f"unknown device {args.device!r}; use a registered device name")
+                try:
+                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise Error("another handoff is using this config; try again after it finishes") from None
+                return run_transfer(args, hosts, local, devices)
+        return run_agent_command(args, cfg, setup)
+    except KeyboardInterrupt:
+        return 130
+    except (Error, OSError, ValueError) as exc:
+        print(f"btswitch: {exc}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,10 @@
+{
+  "local_host": "desktop",
+  "hosts": {
+    "desktop": {"platform": "linux", "ssh": "desktop"},
+    "macbook": {"platform": "macos", "ssh": "macbook"}
+  },
+  "devices": {
+    "trackpad": "02:11:22:33:44:55"
+  }
+}
