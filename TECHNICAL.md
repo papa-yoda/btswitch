@@ -45,7 +45,7 @@ Legacy SSH configs have `local_host`, `hosts` (`platform`, `ssh` alias), and `de
 
 Pairing is a one-time, per-direction enrollment:
 
-1. With both agents running, `pair` opens a TLS 1.3 connection without client credentials and obtains the other host's certificate.
+1. With both agents running, `pair` opens a TLS 1.2+ probe without client credentials and obtains the other host's certificate. The agent requests an optional client certificate during the handshake but rejects an absent or unpinned one before reading any request. This avoids requiring TLS 1.3, which older macOS LibreSSL builds lack.
 2. The CLI displays its SHA-256 fingerprint and requires the operator to type the fingerprint obtained separately from the other computer.
 3. On a match, the CLI stores the peer certificate, address, port, and device allowlist in the local config.
 

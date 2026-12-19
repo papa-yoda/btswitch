@@ -142,7 +142,10 @@ def context(paths, peers, *, server):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER if server else ssl.PROTOCOL_TLS_CLIENT)
     if not server:
         ctx.check_hostname = False  # the exact certificate, not DNS/CN, identifies the peer
-    ctx.verify_mode = ssl.CERT_REQUIRED
+    # Request a client certificate for mutual TLS, but allow the credential-free
+    # pairing certificate probe to complete on TLS 1.2 (including macOS LibreSSL).
+    # The handler rejects an absent or unpinned certificate before reading any request.
+    ctx.verify_mode = ssl.CERT_OPTIONAL if server else ssl.CERT_REQUIRED
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     # Permit an explicitly trusted non-root leaf; the DER check still rejects its descendants.
     ctx.verify_flags |= getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0)

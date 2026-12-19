@@ -253,11 +253,11 @@ def _local_der(path):
 
 
 def _probe_certificate(ip, port):
-    # TLS 1.3 delivers the server certificate before the server can reject the absent client cert.
-    # This one-off context has no credentials, and never reads or writes application data.
+    # The server uses optional client authentication and rejects this credential-free
+    # connection before reading application data. TLS 1.2+ keeps the probe compatible
+    # with older macOS LibreSSL builds that do not implement TLS 1.3.
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    context.minimum_version = ssl.TLSVersion.TLSv1_3
-    context.maximum_version = ssl.TLSVersion.TLSv1_3
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE  # Trust is established separately by the operator.
     with socket.create_connection((ip, port), timeout=3) as stream:

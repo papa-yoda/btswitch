@@ -129,19 +129,24 @@ class SetupTests(unittest.TestCase):
         from bt_setup import cert_paths
 
         server_cert, server_key = cert_paths(server_path)
-        client_cert, _ = cert_paths(client_path)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.minimum_version = ssl.TLSVersion.TLSv1_3
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.maximum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(server_cert, server_key)
-        context.load_verify_locations(cafile=client_cert)
-        context.verify_mode = ssl.CERT_REQUIRED
+        context.verify_mode = ssl.CERT_OPTIONAL
         client_socket, server_socket = socket.socketpair()
         observed = []
 
         def server():
             try:
-                with server_socket, context.wrap_socket(server_socket, server_side=True) as connection:
-                    observed.append(connection.recv(1))
+                with context.wrap_socket(server_socket, server_side=True) as connection:
+                    version = connection.version()
+                    presented = connection.getpeercert(binary_form=True)
+                    try:
+                        received = connection.recv(1)
+                    except OSError as exc:
+                        received = exc
+                    observed.append((version, presented, received))
             except OSError as exc:
                 observed.append(exc)
 
@@ -158,13 +163,18 @@ class SetupTests(unittest.TestCase):
                 client_socket.close()
                 serving.join(timeout=4)
                 self.assertFalse(serving.is_alive())
-                # An attempted client handshake must present no credentials or app data.
+                # A credential-free probe must present no client certificate or application data.
                 if 'dial' in locals() and dial.called:
                     self.assertEqual(len(observed), 1)
-                    self.assertIsInstance(observed[0], ssl.SSLError)
-                    self.assertEqual(observed[0].reason, "PEER_DID_NOT_RETURN_A_CERTIFICATE")
+                    version, presented, received = observed[0]
+                    self.assertEqual(version, "TLSv1.2")
+                    self.assertIsNone(presented)
+                    if isinstance(received, bytes):
+                        self.assertEqual(received, b"")
+                    else:
+                        self.assertIsInstance(received, OSError)
 
-    def test_pair_pins_reciprocally_from_tls13_before_mtls_rejects(self):
+    def test_pair_pins_reciprocally_over_tls12_without_client_credentials(self):
         from bt_setup import cert_paths
 
         other = self.path.with_name("mac.json")
