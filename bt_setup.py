@@ -116,20 +116,43 @@ def _write_config(path, cfg, *, create=False):
 
 
 def _generate_identity(name, cert, key):
+    config = cert.with_name("openssl.cnf")
+    config.write_text(
+        "[req]\n"
+        "prompt = no\n"
+        "distinguished_name = dn\n"
+        "x509_extensions = extensions\n"
+        "\n[dn]\n"
+        f"CN = {name}\n"
+        "\n[extensions]\n"
+        "basicConstraints = critical,CA:FALSE\n"
+        "keyUsage = critical,digitalSignature\n"
+        "extendedKeyUsage = serverAuth,clientAuth\n",
+        encoding="utf-8",
+    )
+    commands = (
+        ["openssl", "ecparam", "-genkey", "-name", "prime256v1", "-out", str(key)],
+        ["openssl", "req", "-new", "-x509", "-key", str(key), "-sha256", "-days", "3650",
+         "-config", str(config), "-out", str(cert)],
+    )
     try:
-        result = subprocess.run(
-            ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-             "-nodes", "-sha256", "-days", "3650", "-subj", f"/CN={name}", "-config", os.devnull,
-             "-addext", "basicConstraints=critical,CA:FALSE",
-             "-addext", "keyUsage=critical,digitalSignature",
-             "-addext", "extendedKeyUsage=serverAuth,clientAuth",
-             "-out", str(cert), "-keyout", str(key)],
-            stdin=subprocess.DEVNULL, capture_output=True, timeout=20, check=False,
-        )
-    except subprocess.TimeoutExpired:
-        raise OSError("OpenSSL timed out generating a TLS identity") from None
-    if result.returncode:
-        raise OSError("OpenSSL could not generate a TLS identity (requires req -addext and P-256 support)")
+        for command in commands:
+            try:
+                result = subprocess.run(
+                    command, stdin=subprocess.DEVNULL, capture_output=True, timeout=20, check=False,
+                )
+            except FileNotFoundError:
+                raise OSError("OpenSSL not found on PATH; install OpenSSL or LibreSSL") from None
+            except subprocess.TimeoutExpired:
+                raise OSError("OpenSSL timed out generating a TLS identity") from None
+            if result.returncode:
+                raise OSError("OpenSSL could not generate a TLS identity (requires P-256 support)")
+    except BaseException:
+        for file in (cert, key):
+            file.unlink(missing_ok=True)
+        raise
+    finally:
+        config.unlink(missing_ok=True)
     for file in (cert, key):
         file.chmod(0o600)
         with file.open("rb") as stream:

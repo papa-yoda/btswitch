@@ -12,7 +12,7 @@ Move a pre-paired Bluetooth peripheral, such as a Magic Trackpad, between regist
 
 Install these on **each** computer:
 
-- Python 3.9+ and OpenSSL with `req -addext` and P-256 support.
+- Python 3.9+ and OpenSSL or LibreSSL with P-256 support. The LibreSSL included with macOS works.
 - Linux: `bluetoothctl` (BlueZ). macOS: `blueutil` with JSON `--info` support.
 - Bluetooth permissions for the account running BTSwitch, including its background service.
 - Your peripheral paired separately with each operating system. Use the same device name and Bluetooth address on every computer.

@@ -50,6 +50,36 @@ class SetupTests(unittest.TestCase):
         self.assertNotEqual(cert.read_bytes(), cert2.read_bytes())
         self.assertNotEqual(key.read_bytes(), key2.read_bytes())
 
+    def test_identity_generation_avoids_addext_for_libressl_compatibility(self):
+        from bt_setup import _generate_identity
+
+        cert = self.path.with_name("portable.cert.pem")
+        key = self.path.with_name("portable.key.pem")
+        calls = []
+        configs = []
+
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            if command[1] == "ecparam":
+                key.write_text("key")
+            else:
+                config = Path(command[command.index("-config") + 1])
+                configs.append(config.read_text())
+                cert.write_text("cert")
+            return SimpleNamespace(returncode=0)
+
+        with patch("bt_setup.subprocess.run", side_effect=fake_run):
+            _generate_identity("desktop", cert, key)
+        self.assertTrue(calls)
+        self.assertTrue(all("-addext" not in command for command in calls))
+        self.assertEqual(len(configs), 1)
+        self.assertIn("CN = desktop", configs[0])
+        self.assertIn("basicConstraints = critical,CA:FALSE", configs[0])
+        self.assertIn("extendedKeyUsage = serverAuth,clientAuth", configs[0])
+        self.assertFalse(cert.with_name("openssl.cnf").exists())
+        self.assertEqual(stat.S_IMODE(cert.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(key.stat().st_mode), 0o600)
+
     def test_setup_refuses_existing_config_or_identity_without_altering_it(self):
         from bt_setup import cert_paths
 
