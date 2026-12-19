@@ -75,8 +75,8 @@ class BTSwitchTest(unittest.TestCase):
         result = self.invoke("pull", "trackpad")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("recovery failed; trackpad is disconnected on macbook", result.stderr)
-        self.assertEqual(self.mutations(), [("macbook", "--disconnect"), ("desktop", "connect"),
-                                            ("macbook", "--connect")])
+        self.assertEqual(self.mutations(), [("macbook", "--disconnect")]
+                         + [("desktop", "connect")] * 4 + [("macbook", "--connect")] * 4)
 
     def test_unpaired_mac_is_not_mutated(self):
         self.state["desktop"]["connected"] = True
@@ -123,6 +123,16 @@ class BTSwitchTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.mutations(), [("desktop", "connect")])
 
+    def test_transient_connect_failure_is_retried(self):
+        self.state["macbook"]["connected"] = True
+        self.state["desktop"]["connected"] = False
+        self.state["desktop"]["fail_once"] = ["connect"]
+        result = self.invoke("pull", "trackpad")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("trackpad connected on desktop", result.stdout)
+        self.assertEqual(self.mutations(), [("macbook", "--disconnect"),
+                                            ("desktop", "connect"), ("desktop", "connect")])
+
     def test_failed_release_does_not_start_destination_connect(self):
         self.state["macbook"]["noop"] = ["--disconnect"]
         result = self.invoke("pull", "trackpad")
@@ -135,8 +145,8 @@ class BTSwitchTest(unittest.TestCase):
         result = self.invoke("pull", "trackpad")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("trackpad restored on macbook", result.stderr)
-        self.assertEqual(self.mutations(), [("macbook", "--disconnect"), ("desktop", "connect"),
-                                            ("macbook", "--connect")])
+        self.assertEqual(self.mutations(), [("macbook", "--disconnect")]
+                         + [("desktop", "connect")] * 4 + [("macbook", "--connect")])
 
     def test_unregistered_device_and_host_are_rejected_before_probing(self):
         for args, error in [(("pull", MAC), "unknown device"),
@@ -223,12 +233,14 @@ class BTSwitchTest(unittest.TestCase):
         result = self.invoke("pull", "trackpad")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("trackpad restored on macbook", result.stderr)
-        self.assertEqual(self.mutations(), [("macbook", "--disconnect"), ("desktop", "connect"),
-                                            ("macbook", "--connect")])
+        self.assertEqual(self.mutations(), [("macbook", "--disconnect")]
+                         + [("desktop", "connect")] * 4 + [("macbook", "--connect")])
         calls = self.trace()
-        attempt = calls.index(["local", "desktop", "bluetoothctl", "connect"])
+        connects = [index for index, call in enumerate(calls)
+                    if call == ["local", "desktop", "bluetoothctl", "connect"]]
         recovery = calls.index(["ssh", "macbook", "blueutil", "--connect"])
-        self.assertIn(["local", "desktop", "bluetoothctl", "info"], calls[attempt + 1:recovery])
+        self.assertEqual(len(connects), 4)
+        self.assertLess(connects[-1], recovery)
         self.assertIn(["ssh", "macbook", "blueutil", "--is-connected"], calls[recovery + 1:])
 
     def test_offline_push_target_leaves_source_connected(self):

@@ -22,7 +22,7 @@ PEM = re.compile(r"-----BEGIN CERTIFICATE-----\s+[A-Za-z0-9+/=\s]+-----END CERTI
 NETWORKS = tuple(map(ipaddress.IPv4Network, ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 MAX_MESSAGE = 1024
 TLS_TIMEOUT = 3
-REQUEST_TIMEOUT = 28  # Remote connect may check readiness, then run an 8s mutation.
+REQUEST_TIMEOUT = 45  # Remote ready checks plus a slow connect and verification.
 MUTATIONS = ("connect", "disconnect")
 OPERATIONS = ("status", "ready", *MUTATIONS)
 

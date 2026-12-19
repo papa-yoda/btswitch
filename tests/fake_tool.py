@@ -33,6 +33,10 @@ if machine.get("offline") or command in machine.get("offline_on", []):
     sys.exit(255)
 if command in machine.get("slow", []):
     time.sleep(60)
+if command in machine.get("fail_once", []):
+    machine["fail_once"].remove(command)
+    state_path.write_text(json.dumps(state))
+    sys.exit(1)
 if command in machine.get("failed", []):
     sys.exit(1)
 

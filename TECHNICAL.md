@@ -81,15 +81,16 @@ A destination that is offline or not ready causes no release and no queued trans
 ### Timing and concurrency
 
 - TCP/TLS connection attempt timeout: 3 seconds.
-- Bluetooth subprocess deadline: 8 seconds each.
-- Verification: up to three reads, 0.3 seconds apart after each read if needed.
-- Client request deadline: 28 seconds. Commands run serially; total time depends on paired hosts, devices, and checks performed.
+- Bluetooth read/readiness subprocess deadline: 8 seconds; disconnect: 10 seconds; connect: 20 seconds.
+- Release verification: up to five reads, 0.4 seconds apart after each read if needed.
+- A failed or unconfirmed connect command is retried up to four times, one second apart; a successful command is verified with up to six reads, 0.5 seconds apart.
+- Client request deadline: 45 seconds. Commands run serially; total time depends on paired hosts, devices, and checks performed.
 
 A timeout or broken connection cannot prove a remote mutation was cancelled. A per-config local lock serializes handoffs for that config file and rejects incoming agent operations while held. This is not a distributed reservation: separate config copies or two computers initiating at once are not coordinated. Avoid concurrent handoffs. Readiness is preflight, not a reservation; verification checks Bluetooth link state, not pointer input or gestures. OS or peripheral automatic reconnection is outside BTSwitch's control. There is no group switching, TUI, or migration support.
 
 ## Protocol
 
-One request is one newline-terminated UTF-8 JSON object, at most 1024 bytes, sent over a mutually authenticated TLS session. The only fields are `op` and `device`; `op` is one of `status`, `ready`, `connect`, or `disconnect`, and `device` is a registered name. The server answers with a single JSON object. `status` returns a boolean `connected`; mutations return `{"result":"ok"}`, or `failed`, `unconfirmed`, `denied`, `invalid`, or `busy`. Peer certificate pin, host identity, listen address, port, and discovery setting must still match the running agent; changes require restart. Peer additions, revocations, and allowlist changes take effect on subsequent connections and dispatch checks.
+One request is one newline-terminated UTF-8 JSON object, at most 1024 bytes, sent over a mutually authenticated TLS session. The only fields are `op` and `device`; `op` is one of `status`, `ready`, `connect`, or `disconnect`, and `device` is a registered name. The server answers with a single JSON object. `status` returns a boolean `connected`; mutations return `{"result":"ok"}`, or `failed`, `unconfirmed`, `denied`, `invalid`, or `busy`. A `failed` result includes a bounded human-readable `detail` field used in CLI errors and logs; clients accept only a string detail and bound what they display. Peer certificate pin, host identity, listen address, port, and discovery setting must still match the running agent; changes require restart. Peer additions, revocations, and allowlist changes take effect on subsequent connections and dispatch checks.
 
 ## Legacy SSH mode
 

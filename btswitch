@@ -19,6 +19,15 @@ import time
 NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
 ADDRESS = re.compile(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}")
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+COMMAND_TIMEOUT = 8
+DISCONNECT_TIMEOUT = 10
+CONNECT_TIMEOUT = 20
+CONNECT_ATTEMPTS = 4
+CONNECT_RETRY_DELAY = 1.0
+RELEASE_WAIT_ATTEMPTS = 5
+RELEASE_WAIT_DELAY = 0.4
+CONNECT_WAIT_ATTEMPTS = 6
+CONNECT_WAIT_DELAY = 0.5
 SSH = (
     "ssh", "-n", "-T", "-a", "-x",
     "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
@@ -53,9 +62,11 @@ class Host:
         if self.ssh is not None:
             cmd = (*SSH, self.ssh, shlex.join(cmd))
         label = f"{self.name}: {tool} {action}"
+        timeout = (CONNECT_TIMEOUT if action in {"connect", "--connect"} else
+                   DISCONNECT_TIMEOUT if action in {"disconnect", "--disconnect"} else COMMAND_TIMEOUT)
         try:
             result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
-                                    encoding="utf-8", errors="replace", timeout=8, check=False)
+                                    encoding="utf-8", errors="replace", timeout=timeout, check=False)
         except subprocess.TimeoutExpired:
             raise Unconfirmed(f"{label} timed out") from None
         except FileNotFoundError:
@@ -70,9 +81,12 @@ class Host:
             raise Unconfirmed(f"{label}: command interrupted, still in progress or timed out")
         if result.returncode in {126, 127}:
             raise Error(f"{label}: executable missing or not runnable")
+        output = ANSI.sub("", result.stdout).strip()
         if result.returncode:
-            raise Error(f"{label} exited with code {result.returncode}")
-        return ANSI.sub("", result.stdout).strip()
+            detail = " ".join(ANSI.sub("", result.stderr or result.stdout).split())[:180]
+            suffix = f": {detail}" if detail else ""
+            raise Error(f"{label} exited with code {result.returncode}{suffix}")
+        return output
 
     def info(self, address):
         output = self.run("info", address)
@@ -183,11 +197,17 @@ class AgentHost:
 
     def command(self, op, address):
         response = self.request(op, address)
-        if response == {"result": "ok"}:
+        result = response.get("result")
+        if result == "ok":
             return
-        if response not in ({"result": "denied"}, {"result": "failed"}, {"result": "busy"}):
+        if result == "unconfirmed":
             raise Unconfirmed(f"{self.name}: agent did not confirm {op}")
-        raise Error(f"{self.name}: agent {op} {response['result']}")
+        if result == "failed" and set(response) == {"result", "detail"} and isinstance(response["detail"], str):
+            detail = " ".join(response["detail"].split())[:180]
+            raise Error(f"{self.name}: agent {op} failed" + (f": {detail}" if detail else ""))
+        if result not in {"denied", "busy"}:
+            raise Unconfirmed(f"{self.name}: agent did not confirm {op}")
+        raise Error(f"{self.name}: agent {op} {result}")
 
     def ready(self, address):
         self.command("ready", address)
@@ -225,7 +245,9 @@ def agent_operation(cfg, op, device):
         return {"result": "ok"}
     except Error as exc:
         print(f"agent: {device}: {exc}", file=sys.stderr, flush=True)
-        return {"result": "unconfirmed" if isinstance(exc, Unconfirmed) else "failed"}
+        if isinstance(exc, Unconfirmed):
+            return {"result": "unconfirmed"}
+        return {"result": "failed", "detail": " ".join(str(exc).split())[:200]}
 
 
 def agent_hosts(cfg, args, setup):
@@ -309,10 +331,10 @@ def transfer(hosts, destination, device, address, push_source=None):
     return handoff(source, destination, device, address)
 
 
-def waits_for(host, address, connected):
-    for attempt in range(3):
+def waits_for(host, address, connected, attempts=3, delay=0.3):
+    for attempt in range(attempts):
         if attempt:
-            time.sleep(0.3)
+            time.sleep(delay)
         if host.connected(address) == connected:
             return True
     return False
@@ -322,7 +344,8 @@ def handoff(source, destination, device, address):
     if source is not None:
         try:
             source.change("disconnect", address)
-            released = waits_for(source, address, connected=False)
+            released = waits_for(source, address, connected=False,
+                                 attempts=RELEASE_WAIT_ATTEMPTS, delay=RELEASE_WAIT_DELAY)
         except Error as exc:
             raise Error(f"release not confirmed ({exc}); destination not contacted to connect; run status") from None
         if not released:
@@ -344,13 +367,21 @@ def handoff(source, destination, device, address):
 
 def connect_verified(host, address):
     rejection = None
-    try:
-        host.change("connect", address)
-    except Unconfirmed:
-        raise  # A late connect could contend with recovery on the source.
-    except Error as exc:
-        rejection = exc
-    return waits_for(host, address, connected=True), rejection
+    for attempt in range(CONNECT_ATTEMPTS):
+        if attempt:
+            time.sleep(CONNECT_RETRY_DELAY)
+        try:
+            host.change("connect", address)
+        except Unconfirmed:
+            raise  # A late connect could contend with recovery on the source.
+        except Error as exc:
+            rejection = exc
+            continue
+        if waits_for(host, address, connected=True,
+                     attempts=CONNECT_WAIT_ATTEMPTS, delay=CONNECT_WAIT_DELAY):
+            return True, None
+        rejection = Error(f"{host.name}: connect command completed but device is still disconnected")
+    return False, rejection
 
 
 def recover(source, device, address):
