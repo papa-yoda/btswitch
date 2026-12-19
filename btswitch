@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -43,6 +44,11 @@ class Host:
 
     def run(self, action, *args):
         tool = "bluetoothctl" if self.platform == "linux" else "blueutil"
+        if self.ssh is None and self.platform == "macos":
+            # SSH sessions and GUI services can have a PATH without Homebrew.
+            tool = shutil.which(tool) or next(
+                (path for path in ("/opt/homebrew/bin/blueutil", "/usr/local/bin/blueutil")
+                 if os.access(path, os.X_OK)), tool)
         cmd = (tool, action, *args)
         if self.ssh is not None:
             cmd = (*SSH, self.ssh, shlex.join(cmd))
@@ -52,6 +58,8 @@ class Host:
                                     encoding="utf-8", errors="replace", timeout=8, check=False)
         except subprocess.TimeoutExpired:
             raise Unconfirmed(f"{label} timed out") from None
+        except FileNotFoundError:
+            raise Error(f"{label} could not start {cmd[0]}; install it or add it to PATH") from None
         except OSError:
             raise Error(f"{label} could not start {cmd[0]}") from None
         if self.ssh is not None and result.returncode == 255:

@@ -13,7 +13,7 @@ Move a pre-paired Bluetooth peripheral, such as a Magic Trackpad, between regist
 Install these on **each** computer:
 
 - Python 3.9+ and OpenSSL or LibreSSL with P-256 support. The LibreSSL included with macOS works.
-- Linux: `bluetoothctl` (BlueZ). macOS: `blueutil` with JSON `--info` support.
+- Linux: `bluetoothctl` (BlueZ). macOS: `blueutil` with JSON `--info` support (`brew install blueutil`).
 - Bluetooth permissions for the account running BTSwitch, including its background service.
 - Your peripheral paired separately with each operating system. Use the same device name and Bluetooth address on every computer.
 
@@ -104,6 +104,7 @@ Start one handoff at a time. A destination must be reachable and ready before BT
 - **Add a device:** `./btswitch register mouse AA:BB:CC:DD:EE:01`. Register it on each computer that will use it, then grant access with `--allow mouse` when pairing. Repeat `--allow` for multiple devices. Existing peers must be revoked and re-paired to change their permissions.
 - **Remove a computer:** `./btswitch revoke macbook` removes local trust. Revoke on both sides to make them forget each other. If a computer or its key is lost, revoke its identity on every remaining computer.
 - **Protect keys:** never share or sync `<config>.key.pem`, the configuration, or its directory. A paired computer can disconnect or connect any device you allowed it to control. Start with a trackpad, not your only keyboard.
+- **Identities changed between protocol versions:** setup never overwrites an existing config. To replace identities, stop the agents, move `~/.config/btswitch` aside, rerun setup on each computer, and pair again.
 
 ## Development
 

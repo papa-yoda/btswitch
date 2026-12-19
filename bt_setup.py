@@ -125,8 +125,8 @@ def _generate_identity(name, cert, key):
         "\n[dn]\n"
         f"CN = {name}\n"
         "\n[extensions]\n"
-        "basicConstraints = critical,CA:FALSE\n"
-        "keyUsage = critical,digitalSignature\n"
+        "basicConstraints = critical,CA:TRUE\n"
+        "keyUsage = critical,digitalSignature,keyCertSign\n"
         "extendedKeyUsage = serverAuth,clientAuth\n",
         encoding="utf-8",
     )
